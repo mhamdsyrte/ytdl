@@ -1,0 +1,20 @@
+[app]
+title = YT Downloader
+package.name = ytdownloader
+package.domain = org.ytdl
+source.dir = .
+source.include_exts = py
+version = 1.0
+requirements = python3,kivy,pyjnius,android,certifi,openssl,yt-dlp
+orientation = portrait
+services = downloader:service.py:foreground
+android.permissions = INTERNET,FOREGROUND_SERVICE,POST_NOTIFICATIONS,WAKE_LOCK,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,MANAGE_EXTERNAL_STORAGE
+android.manifest.intent_filters = intent_filters.xml
+android.api = 33
+android.minapi = 24
+android.archs = arm64-v8a
+android.accept_sdk_license = True
+
+[buildozer]
+log_level = 2
+warn_on_root = 1
