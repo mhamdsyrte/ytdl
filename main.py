@@ -1,22 +1,38 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""main.py - أندرويد: WebView + خدمة خلفية | Termux/Pydroid: python main.py ثم يفتح المتصفح"""
-import subprocess, threading, time, urllib.parse, webbrowser
-import core
+"""main.py - أندرويد: WebView + خدمة خلفية | Termux/Pydroid: python main.py"""
+import json, os, re, subprocess, threading, time, urllib.parse, urllib.request, webbrowser
 
-URL = "http://127.0.0.1:%d/" % core.PORT
+PORT = 8765
+URL = "http://127.0.0.1:%d/" % PORT
+ANDROID = "ANDROID_ARGUMENT" in os.environ or "ANDROID_PRIVATE" in os.environ
+
+
+def req(path, data=None, t=3):
+    r = urllib.request.Request(URL + path, None if data is None else json.dumps(data).encode(),
+                               {"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(r, timeout=t))
+
+
+def is_up():
+    try:
+        urllib.request.urlopen(URL + "api/jobs", timeout=1)
+        return True
+    except Exception:
+        return False
 
 
 def wait_up(t=20):
-    for _ in range(t * 4):
-        if core.is_up():
+    for _ in range(t * 5):
+        if is_up():
             return True
-        time.sleep(.25)
+        time.sleep(.2)
     return False
 
 
-if not core.ANDROID:
-    if core.is_up():
+if not ANDROID:
+    import core
+    if is_up():
         print("يعمل بالفعل:", URL)
     else:
         print("افتح المتصفح على:", URL)
@@ -34,7 +50,6 @@ if not core.ANDROID:
         core.serve()
 else:
     from kivy.app import App
-    from kivy.clock import Clock
     from kivy.core.window import Window
     from kivy.uix.label import Label
     from jnius import autoclass, PythonJavaClass, java_method
@@ -59,9 +74,9 @@ else:
         try:
             Env = autoclass("android.os.Environment")
             if not Env.isExternalStorageManager():
-                Intent, St, Uri = autoclass("android.content.Intent"), autoclass("android.provider.Settings"), autoclass("android.net.Uri")
-                Act.startActivity(Intent(St.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                         Uri.parse("package:" + Act.getPackageName())))
+                It, St, Uri = autoclass("android.content.Intent"), autoclass("android.provider.Settings"), autoclass("android.net.Uri")
+                Act.startActivity(It(St.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                     Uri.parse("package:" + Act.getPackageName())))
         except Exception as e:
             print(e)
 
@@ -75,52 +90,92 @@ else:
         except Exception as e:
             print(e)
 
+    def shared_url(i):  # رابط من مشاركة خارجية -> نافذة التحميل المنبثقة
+        try:
+            t = i.getStringExtra("android.intent.extra.TEXT") or i.getDataString()
+            m = re.search(r"https?://\S+", str(t or ""))
+            if m:
+                i.removeExtra("android.intent.extra.TEXT")
+                return URL + "#share:" + urllib.parse.quote(m.group(0), safe="")
+        except Exception as e:
+            print(e)
+        return None
+
     @run_on_ui_thread
-    def make_webview():
+    def make_webview(url):
         global WV
         W, LP = autoclass("android.webkit.WebView"), autoclass("android.view.ViewGroup$LayoutParams")
         WV = W(Act)
         s = WV.getSettings()
         s.setJavaScriptEnabled(True)
         s.setDomStorageEnabled(True)
+        WV.setBackgroundColor(0xFF0B0D12)
         WV.setWebViewClient(autoclass("android.webkit.WebViewClient")())
         WV.setWebChromeClient(autoclass("android.webkit.WebChromeClient")())
         Act.addContentView(WV, LP(LP.MATCH_PARENT, LP.MATCH_PARENT))
-        WV.loadUrl(URL)
+        WV.loadUrl(url)
 
     @run_on_ui_thread
     def js_back():
         WV.evaluateJavascript("window.onBack?window.onBack():false", _cb)
 
     @run_on_ui_thread
-    def open_shared(intent=None):  # مشاركة رابط من يوتيوب/تطبيق آخر -> معاينة داخل التطبيق
-        try:
-            i = intent or Act.getIntent()
-            t = i.getStringExtra("android.intent.extra.TEXT")
-            if t and WV is not None:
-                import re
-                m = re.search(r"https?://\S+", str(t))
-                if m:
-                    WV.loadUrl(URL + "#" + urllib.parse.quote(m.group(0), safe=""))
-        except Exception as e:
-            print(e)
+    def hide():
+        Act.moveTaskToBack(True)
+
+    @run_on_ui_thread
+    def open_shared(intent):
+        u = shared_url(intent)
+        if u and WV is not None:
+            WV.loadUrl(u)
+
+    def uri_path(u):  # content://...tree/primary:Download/X -> مسار حقيقي
+        m = re.match(r"/tree/([^:]+):(.*)", urllib.parse.unquote(str(u.getPath())))
+        if not m:
+            return ""
+        v, rest = m.groups()
+        return (("/storage/emulated/0" if v == "primary" else "/storage/" + v) + "/" + rest).rstrip("/")
+
+    def on_result(rc, res, data):
+        if rc == 7 and res == -1 and data is not None:
+            p = uri_path(data.getData())
+            if p:
+                threading.Thread(target=lambda: req("api/settings", {"folder": p}), daemon=True).start()
+
+    @run_on_ui_thread
+    def pick_folder():
+        It = autoclass("android.content.Intent")
+        Act.startActivityForResult(It(It.ACTION_OPEN_DOCUMENT_TREE), 7)
+
+    def bridge():  # أوامر الصفحة: إخفاء التطبيق / اختيار مجلد
+        while True:
+            time.sleep(.6)
+            try:
+                f = req("api/ui", t=2)
+            except Exception:
+                continue
+            if f.get("pick"):
+                pick_folder()
+            elif f.get("hide"):
+                hide()
 
     class YT(App):
         def build(self):
             Window.bind(on_keyboard=self.key)
             activity.bind(on_new_intent=open_shared)
+            activity.bind(on_activity_result=on_result)
             threading.Thread(target=self.boot, daemon=True).start()
-            return Label(text="Starting...")
+            return Label(text="")
 
         def boot(self):
-            if not core.is_up():
+            if not is_up():
                 start_service()
             if not wait_up(20):  # احتياط: تشغيل السيرفر داخل التطبيق
+                import core
                 threading.Thread(target=core.serve, daemon=True).start()
                 wait_up(10)
-            make_webview()
-            time.sleep(1.5)
-            open_shared()
+            make_webview(shared_url(Act.getIntent()) or URL)
+            bridge()
 
         def on_start(self):
             request_permissions(["android.permission.WRITE_EXTERNAL_STORAGE",

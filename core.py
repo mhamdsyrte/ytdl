@@ -18,26 +18,48 @@ if ANDROID:
         pass
 
 
+yt_dlp = None
+READY = threading.Event()
+PEND = {"reload": False}
+
+
 def _imp():
     try:
-        import yt_dlp
-        return yt_dlp
+        import yt_dlp as m
+        return m
     except Exception:
         return None
 
 
-if os.path.isfile(UPD) and zipfile.is_zipfile(UPD):
-    sys.path.insert(0, UPD)
-yt_dlp = _imp()
-if yt_dlp is None:
-    if UPD in sys.path:
-        sys.path.remove(UPD)
-    for k in [k for k in sys.modules if k.startswith("yt_dlp")]:
-        del sys.modules[k]
-    yt_dlp = _imp()
-if yt_dlp is None and not ANDROID:
-    subprocess.call([sys.executable, "-m", "pip", "install", "-U", "yt-dlp"])
-    yt_dlp = _imp()
+def load_ytdlp(fresh=False):  # يُحمَّل في الخلفية كي يفتح السيرفر فوراً
+    global yt_dlp
+    if fresh:
+        READY.clear()
+        for k in [k for k in sys.modules if k.startswith("yt_dlp")]:
+            del sys.modules[k]
+    if os.path.isfile(UPD) and zipfile.is_zipfile(UPD) and UPD not in sys.path:
+        sys.path.insert(0, UPD)
+    m = _imp()
+    if m is None:
+        if UPD in sys.path:
+            sys.path.remove(UPD)
+        for k in [k for k in sys.modules if k.startswith("yt_dlp")]:
+            del sys.modules[k]
+        m = _imp()
+    if m is None and not ANDROID:
+        subprocess.call([sys.executable, "-m", "pip", "install", "-U", "yt-dlp"])
+        m = _imp()
+    if m:
+        yt_dlp = m
+    READY.set()
+
+
+def ytd():
+    READY.wait(90)
+    return yt_dlp
+
+
+threading.Thread(target=load_ytdlp, daemon=True).start()
 
 FF = shutil.which("ffmpeg") is not None
 LOCK = threading.RLock()
@@ -61,7 +83,10 @@ def jsave(p, o):
         pass
 
 
-SET = {"folder": "", "parallel": 2, "limit": 0, "mp4": False}
+DEF = {"folder": "", "subdir": "none", "mode": "v", "h": "0", "container": "mkv", "parallel": 2, "limit": 0,
+       "wifi": False, "retries": 10, "timeout": 30, "frag": 4, "minfree": 0, "after": "hide",
+       "autoupd": "weekly", "last_check": 0}
+SET = dict(DEF)
 SET.update(jload(SF, {}))
 JOBS = {}
 for _j in jload(JF, []):
@@ -102,27 +127,32 @@ def save():
 
 
 def base():
-    o = {"quiet": True, "no_warnings": True, "noplaylist": True, "retries": 10, "fragment_retries": 10,
-         "continuedl": True, "concurrent_fragment_downloads": 4, "socket_timeout": 30,
+    o = {"quiet": True, "no_warnings": True, "noplaylist": True, "retries": int(SET["retries"]),
+         "fragment_retries": int(SET["retries"]), "continuedl": True,
+         "concurrent_fragment_downloads": int(SET["frag"]), "socket_timeout": int(SET["timeout"]),
          "windowsfilenames": ANDROID}
     if shutil.which("node"):
         o["js_runtimes"] = {"node": {}}
     return o
 
 
+def tt(t):
+    return re.sub(r"\s+", " ", str(t or "")).strip()
+
+
 def entry(e):
     u = e.get("url") or e.get("webpage_url") or ""
     if e.get("id") and not u.startswith("http"):
         u = "https://www.youtube.com/watch?v=" + e["id"]
-    t = e.get("thumbnail") or ("https://i.ytimg.com/vi/%s/mqdefault.jpg" % e["id"] if "youtube" in u and e.get("id") else "")
-    return {"url": u, "title": e.get("title") or u, "dur": e.get("duration") or 0, "thumb": t}
+    t = e.get("thumbnail") or ("https://i.ytimg.com/vi/%s/hqdefault.jpg" % e["id"] if "youtube" in u and e.get("id") else "")
+    return {"url": u, "title": tt(e.get("title")) or u, "dur": e.get("duration") or 0, "thumb": t}
 
 
 def flat(q):
-    with yt_dlp.YoutubeDL({**base(), "skip_download": True, "extract_flat": "in_playlist",
+    with ytd().YoutubeDL({**base(), "skip_download": True, "extract_flat": "in_playlist",
                            "noplaylist": False, "playlistend": 300}) as y:
         i = y.extract_info(q, download=False)
-    return {"kind": "list", "title": i.get("title") or q, "entries": [entry(e) for e in i.get("entries") or [] if e]}
+    return {"kind": "list", "title": tt(i.get("title")) or q, "entries": [entry(e) for e in i.get("entries") or [] if e]}
 
 
 def info(q):
@@ -130,26 +160,29 @@ def info(q):
         return flat("ytsearch15:" + q)  # ليس رابطاً = بحث
     if ("list=" in q and not re.search(r"[?&]v=", q)) or "/playlist" in q:
         return flat(q)
-    with yt_dlp.YoutubeDL({**base(), "skip_download": True}) as y:
+    with ytd().YoutubeDL({**base(), "skip_download": True}) as y:
         i = y.extract_info(q, download=False)
     fm = i.get("formats") or []
     ok = lambda c: c not in (None, "none")
     sz = lambda f: f.get("filesize") or f.get("filesize_approx") or 0
     ab = max([sz(f) for f in fm if f.get("vcodec") == "none" and ok(f.get("acodec"))] or [0])
-    hs, ph = {}, set()
+    hs = {}
     for f in fm:
         h = f.get("height")
         if h and ok(f.get("vcodec")):
-            hs[h] = max(hs.get(h, 0), sz(f) + (0 if ok(f.get("acodec")) else ab))
-            if ok(f.get("acodec")):
-                ph.add(h)
-    lg = {f["language"]: f.get("format_note") or "" for f in fm
-          if f.get("vcodec") == "none" and ok(f.get("acodec")) and f.get("language")}
-    return {"kind": "video", "url": q, "title": i.get("title"), "thumb": i.get("thumbnail"),
-            "dur": int(i.get("duration") or 0), "by": i.get("uploader") or "",
-            "heights": [{"h": h, "size": s, "p": h in ph} for h, s in sorted(hs.items(), reverse=True)],
-            "langs": [{"code": k, "note": v} for k, v in sorted(lg.items())],
-            "subs": sorted((i.get("subtitles") or {}).keys()),
+            e = hs.setdefault(h, {"h": h, "w": f.get("width") or 0, "fps": 0, "size": 0, "p": False})
+            e["fps"] = max(e["fps"], f.get("fps") or 0)
+            e["size"] = max(e["size"], sz(f) + (0 if ok(f.get("acodec")) else ab))
+            e["p"] = e["p"] or ok(f.get("acodec"))
+    yt = "youtube" in (i.get("extractor_key") or "").lower()  # الدبلجة ليوتيوب فقط
+    lg = {f["language"]: 1 for f in fm if yt and f.get("vcodec") == "none" and ok(f.get("acodec")) and f.get("language")}
+    hl = [{"h": e["h"], "size": e["size"], "p": e["p"],
+           "label": "%dp%s" % (min(e["w"], e["h"]) if e["w"] else e["h"], int(e["fps"]) if e["fps"] > 30 else "")}
+          for e in sorted(hs.values(), key=lambda e: -e["h"])]
+    return {"kind": "video", "url": i.get("webpage_url") or q, "title": tt(i.get("title")) or q,
+            "thumb": ("https://i.ytimg.com/vi/%s/hqdefault.jpg" % i["id"]) if yt and i.get("id") else i.get("thumbnail"),
+            "dur": int(i.get("duration") or 0), "by": tt(i.get("uploader")), "yt": yt, "ab": ab, "heights": hl,
+            "langs": [{"code": k} for k in sorted(lg)], "subs": sorted((i.get("subtitles") or {}).keys()),
             "auto": len(i.get("automatic_captions") or {}), "ff": FF}
 
 
@@ -158,12 +191,13 @@ class Cancel(Exception):
 
 
 def schedule():
+    apply_reload()
     with LOCK:
         n = sum(1 for j in JOBS.values() if j.get("_run"))
         for j in sorted(JOBS.values(), key=lambda x: x.get("t", 0)):
             if n >= SET["parallel"]:
                 break
-            if j["status"] == "queued" and not j.get("_run"):
+            if j["status"] == "queued" and not j.get("_run") and net_ok():
                 j["_run"] = True
                 n += 1
                 threading.Thread(target=run, args=(j,), daemon=True).start()
@@ -180,12 +214,22 @@ def run(j):
 
 def dl(j):
     r, o, st, files = j["req"], base(), {"fin": []}, []
-    j.update(status="downloading", error="", cancel=False, speed=0, eta=0)
+    j.update(status="downloading", error="", cancel=False, speed=0, eta=0, _net=False)
     save()
 
     def hook(d):
+        if SET["wifi"] and time.time() - st.get("n", 0) > 8:
+            st["n"] = time.time()
+            if on_mobile():
+                j["cancel"] = True
+                j["_net"] = True
         if j["cancel"]:
             raise Cancel()
+        ii = d.get("info_dict") or {}
+        if ii.get("title") and not j.get("tfix"):  # تصحيح الاسم والصورة من بيانات الفيديو الفعلية
+            j.update(title=ii["title"], tfix=1)
+            if ii.get("thumbnail") and not j.get("thumb"):
+                j["thumb"] = ii["thumbnail"]
         if d["status"] == "downloading":
             t = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             g = d.get("downloaded_bytes", 0)
@@ -214,7 +258,7 @@ def dl(j):
             o["format"] = "%s[ext=m4a]/ba[ext=m4a]/%s/ba" % (a, a)
     elif FF:
         o["format"] = "bv*%s+%s/bv*%s+ba/b%s/b" % (hf, a, hf, hf)
-        o["merge_output_format"] = "mp4" if SET["mp4"] else "mkv"
+        o["merge_output_format"] = SET["container"]
     else:
         o["format"] = "b%s/b" % hf  # بدون ffmpeg: ملف جاهز فيديو+صوت
     subs = r.get("subs") or []
@@ -224,10 +268,13 @@ def dl(j):
             pps.append({"key": "FFmpegEmbedSubtitle"})
     if SET["limit"]:
         o["ratelimit"] = int(SET["limit"]) * 1024
-    o.update(outtmpl=os.path.join(outdir(), "%(title).100s.%(ext)s"), progress_hooks=[hook],
+    sub = {"type": "Audio" if r.get("mode") == "a" else "Video", "uploader": "%(uploader).60s"}.get(SET["subdir"], "")
+    o.update(outtmpl=os.path.join(outdir(), sub, "%(title).100s.%(ext)s"), progress_hooks=[hook],
              postprocessor_hooks=[pph], post_hooks=[files.append], postprocessors=pps)
     try:
-        with yt_dlp.YoutubeDL(o) as y:
+        if SET["minfree"] and shutil.disk_usage(outdir()).free < int(SET["minfree"]) * 1048576:
+            raise Exception("المساحة الحرة أقل من الحد المحدد في الإعدادات")
+        with ytd().YoutubeDL(o) as y:
             y.download([r["url"]])
         j.update(status="done", pct=100, speed=0, eta=0, files=files)
     except Exception as e:
@@ -247,18 +294,105 @@ def rm(j, files):
     JOBS.pop(j["id"], None)
 
 
+URL_YT = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+
+
+def ver():
+    return getattr(getattr(yt_dlp, "version", None), "__version__", "...")
+
+
+def on_mobile():
+    if not ANDROID:
+        return False
+    try:
+        from jnius import autoclass
+        c = autoclass("org.kivy.android.PythonService").mService or autoclass("org.kivy.android.PythonActivity").mActivity
+        n = c.getSystemService("connectivity").getActiveNetworkInfo()
+        return bool(n and n.getType() == 0)
+    except Exception:
+        return False
+
+
+def net_ok():
+    return not (SET["wifi"] and on_mobile())
+
+
+def apply_reload():  # تطبيق نسخة yt-dlp الجديدة بدون إعادة تشغيل عند خلو التحميلات
+    if not PEND["reload"]:
+        return
+    with LOCK:
+        if any(j.get("_run") for j in JOBS.values()):
+            return
+        PEND["reload"] = False
+        try:
+            import zipimport
+            zipimport._zip_directory_cache.pop(UPD, None)
+            sys.path_importer_cache.pop(UPD, None)
+        except Exception:
+            pass
+        load_ytdlp(True)
+        UP["s"] = "تم التحديث إلى " + ver()
+
+
 def update():
     def w():
         try:
             UP["s"] = "جاري التحديث..."
-            urllib.request.urlretrieve("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp", UPD + ".tmp")
+            urllib.request.urlretrieve(URL_YT, UPD + ".tmp")
             if not zipfile.is_zipfile(UPD + ".tmp"):
                 raise Exception("ملف غير صالح")
             os.replace(UPD + ".tmp", UPD)
-            UP["s"] = "تم التحديث - أعد تشغيل التطبيق"
+            SET["last_check"] = time.time()
+            jsave(SF, SET)
+            PEND["reload"] = True
+            UP["s"] = "تم التنزيل، يُطبَّق عند خلو التحميلات"
+            apply_reload()
         except Exception as e:
             UP["s"] = "فشل التحديث: " + str(e)[:80]
     threading.Thread(target=w, daemon=True).start()
+
+
+def auto_update():
+    iv = {"launch": 0, "daily": 86400, "weekly": 604800}.get(SET["autoupd"])
+    if iv is None or time.time() - SET["last_check"] < iv:
+        return
+    try:
+        tag = json.load(urllib.request.urlopen("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", timeout=15))["tag_name"]
+        READY.wait(60)
+        if tag != ver():
+            update()
+        else:
+            SET["last_check"] = time.time()
+            jsave(SF, SET)
+    except Exception:
+        pass
+
+
+def tick():  # استئناف ما أوقفته قاعدة "Wi-Fi فقط" عند عودة الشبكة
+    while True:
+        time.sleep(15)
+        if net_ok():
+            for j in list(JOBS.values()):
+                if j.get("_net") and j["status"] == "paused":
+                    j["_net"] = False
+                    j["status"] = "queued"
+            schedule()
+
+
+def clean():
+    n = 0
+    for root, _, fs in os.walk(outdir()):
+        for f in fs:
+            if f.endswith((".part", ".ytdl", ".temp")):
+                try:
+                    os.remove(os.path.join(root, f))
+                    n += 1
+                except Exception:
+                    pass
+    return n
+
+
+UI = {"hide": False, "pick": False}  # جسر بين الصفحة والتطبيق (إخفاء / اختيار مجلد)
 
 
 class H(BaseHTTPRequestHandler):
@@ -284,9 +418,17 @@ class H(BaseHTTPRequestHandler):
             with LOCK:
                 js = [{k: v for k, v in j.items() if k[0] != "_" and k != "req"} for j in JOBS.values()]
             self.out(200, json.dumps({"jobs": sorted(js, key=lambda x: -x.get("t", 0))}))
+        elif self.path == "/api/ui":
+            f = dict(UI)
+            UI.update(hide=False, pick=False)
+            self.out(200, json.dumps(f))
         elif self.path == "/api/settings":
-            v = getattr(getattr(yt_dlp, "version", None), "__version__", "?")
-            self.out(200, json.dumps({**SET, "dir": outdir(), "ff": FF, "ver": v, "up": UP["s"]}))
+            d = outdir()
+            try:
+                free = shutil.disk_usage(d).free
+            except Exception:
+                free = 0
+            self.out(200, json.dumps({**SET, "dir": d, "ff": FF, "ver": ver(), "up": UP["s"], "free": free}))
         else:
             self.out(200, PAGE, "text/html")
 
@@ -301,7 +443,8 @@ class H(BaseHTTPRequestHandler):
             elif p == "/api/download":
                 for it in d["items"]:
                     i = uuid.uuid4().hex[:8]
-                    JOBS[i] = {"id": i, "title": it.get("title") or it["url"], "status": "queued", "pct": 0,
+                    JOBS[i] = {"id": i, "title": tt(it.get("title")) or it["url"], "thumb": it.get("thumb") or "",
+                               "mode": d["opts"].get("mode", "v"), "q": d["opts"].get("h", ""), "status": "queued", "pct": 0,
                                "speed": 0, "eta": 0, "error": "", "cancel": False, "t": time.time(),
                                "req": {**d["opts"], "url": it["url"]}}
                 save()
@@ -328,10 +471,13 @@ class H(BaseHTTPRequestHandler):
                     rm(j, False)
                 save()
             elif p == "/api/settings":
-                SET.update(folder=(d.get("folder") or "").strip(), parallel=max(1, min(5, int(d.get("parallel") or 2))),
-                           limit=max(0, int(d.get("limit") or 0)), mp4=bool(d.get("mp4")))
+                SET.update({k: v for k, v in d.items() if k in DEF and k != "last_check"})
                 jsave(SF, SET)
                 schedule()
+            elif p in ("/api/hide", "/api/pick"):
+                UI[p[5:]] = True
+            elif p == "/api/clean":
+                res = {"n": clean()}
             elif p == "/api/update":
                 update()
             self.out(200, json.dumps(res))
@@ -353,4 +499,6 @@ def serve():
     except OSError:
         return False  # يعمل بالفعل
     schedule()
+    threading.Thread(target=tick, daemon=True).start()
+    threading.Thread(target=auto_update, daemon=True).start()
     srv.serve_forever()
