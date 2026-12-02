@@ -7,6 +7,8 @@ source.include_exts = py
 version = 1.0
 requirements = python3==3.11.9,hostpython3==3.11.9,kivy,pyjnius,android,certifi,openssl,yt-dlp
 orientation = portrait
+icon.filename = %(source.dir)s/icon.png
+presplash.filename = %(source.dir)s/presplash.png
 android.presplash_color = #0B0D12
 android.manifest.launch_mode = singleTask
 services = downloader:service.py:foreground

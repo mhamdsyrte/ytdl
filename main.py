@@ -50,6 +50,7 @@ if not ANDROID:
         core.serve()
 else:
     from kivy.app import App
+    from kivy.clock import Clock
     from kivy.core.window import Window
     from kivy.uix.label import Label
     from jnius import autoclass, PythonJavaClass, java_method
@@ -59,6 +60,7 @@ else:
 
     Act = autoclass("org.kivy.android.PythonActivity").mActivity
     WV = None
+    ERR = ""
 
     class CB(PythonJavaClass):
         __javainterfaces__ = ["android/webkit/ValueCallback"]
@@ -103,17 +105,25 @@ else:
 
     @run_on_ui_thread
     def make_webview(url):
-        global WV
-        W, LP = autoclass("android.webkit.WebView"), autoclass("android.view.ViewGroup$LayoutParams")
-        WV = W(Act)
-        s = WV.getSettings()
-        s.setJavaScriptEnabled(True)
-        s.setDomStorageEnabled(True)
-        WV.setBackgroundColor(0xFF0B0D12)
-        WV.setWebViewClient(autoclass("android.webkit.WebViewClient")())
-        WV.setWebChromeClient(autoclass("android.webkit.WebChromeClient")())
-        Act.addContentView(WV, LP(LP.MATCH_PARENT, LP.MATCH_PARENT))
-        WV.loadUrl(url)
+        global WV, ERR
+        try:
+            W, LP = autoclass("android.webkit.WebView"), autoclass("android.view.ViewGroup$LayoutParams")
+            wv = W(Act)
+            s = wv.getSettings()
+            s.setJavaScriptEnabled(True)
+            s.setDomStorageEnabled(True)
+            try:
+                wv.setBackgroundColor(autoclass("android.graphics.Color").parseColor("#0B0D12"))
+            except Exception:
+                pass
+            wv.setWebViewClient(autoclass("android.webkit.WebViewClient")())
+            wv.setWebChromeClient(autoclass("android.webkit.WebChromeClient")())
+            Act.addContentView(wv, LP(LP.MATCH_PARENT, LP.MATCH_PARENT))
+            WV = wv
+            wv.loadUrl(url)
+        except Exception:
+            import traceback
+            ERR = traceback.format_exc()
 
     @run_on_ui_thread
     def js_back():
@@ -165,7 +175,9 @@ else:
             activity.bind(on_new_intent=open_shared)
             activity.bind(on_activity_result=on_result)
             threading.Thread(target=self.boot, daemon=True).start()
-            return Label(text="")
+            self.lb = Label(text="", halign="left", valign="top", font_size="12sp")
+            self.lb.bind(size=lambda w, s: setattr(w, "text_size", s))
+            return self.lb
 
         def boot(self):
             if not is_up():
@@ -175,6 +187,9 @@ else:
                 threading.Thread(target=core.serve, daemon=True).start()
                 wait_up(10)
             make_webview(shared_url(Act.getIntent()) or URL)
+            time.sleep(4)
+            if WV is None:  # فشل إنشاء الواجهة: اعرض السبب بدل الشاشة السوداء
+                Clock.schedule_once(lambda dt: setattr(self.lb, "text", ERR or "WebView failed"))
             bridge()
 
         def on_start(self):
