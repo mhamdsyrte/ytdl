@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """core.py - محرّك المحمّل: سيرفر محلي + yt-dlp (يعمل على Termux / Pydroid / APK)"""
 import json, os, re, shutil, subprocess, sys, threading, time, uuid, zipfile
-import urllib.request, urllib.parse
+import urllib.request, urllib.parse, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from page import PAGE
 
@@ -59,7 +59,6 @@ def ytd():
     return yt_dlp
 
 
-threading.Thread(target=load_ytdlp, daemon=True).start()
 
 FF = shutil.which("ffmpeg") is not None
 LOCK = threading.RLock()
@@ -126,8 +125,27 @@ def save():
         jsave(JF, [{k: v for k, v in j.items() if k[0] != "_"} for j in JOBS.values()])
 
 
+class Q:
+    def debug(self, m): pass
+    warning = error = info = debug
+
+
+def sslctx():
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def fetch(url, path):
+    with urllib.request.urlopen(url, context=sslctx(), timeout=60) as r, open(path, "wb") as f:
+        shutil.copyfileobj(r, f)
+
+
 def base():
-    o = {"quiet": True, "no_warnings": True, "noplaylist": True, "retries": int(SET["retries"]),
+    o = {"logger": Q(), "noprogress": True, "consoletitle": False, "no_color": True, "quiet": True, "no_warnings": True, "noplaylist": True, "retries": int(SET["retries"]),
          "fragment_retries": int(SET["retries"]), "continuedl": True,
          "concurrent_fragment_downloads": int(SET["frag"]), "socket_timeout": int(SET["timeout"]),
          "windowsfilenames": ANDROID}
@@ -281,7 +299,8 @@ def dl(j):
         if j["cancel"]:
             j["status"] = "paused"
         else:
-            j.update(status="error", error=str(e)[-250:])
+            tb = traceback.format_exc().strip().splitlines()
+            j.update(status="error", error=(str(e)[-120:] + " @ " + " ".join(x.strip() for x in tb[-3:-1]))[-260:])
 
 
 def rm(j, files):
@@ -338,7 +357,7 @@ def update():
     def w():
         try:
             UP["s"] = "جاري التحديث..."
-            urllib.request.urlretrieve(URL_YT, UPD + ".tmp")
+            fetch(URL_YT, UPD + ".tmp")
             if not zipfile.is_zipfile(UPD + ".tmp"):
                 raise Exception("ملف غير صالح")
             os.replace(UPD + ".tmp", UPD)
@@ -357,7 +376,7 @@ def auto_update():
     if iv is None or time.time() - SET["last_check"] < iv:
         return
     try:
-        tag = json.load(urllib.request.urlopen("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", timeout=15))["tag_name"]
+        tag = json.load(urllib.request.urlopen("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", timeout=15, context=sslctx()))["tag_name"]
         READY.wait(60)
         if tag != ver():
             update()
@@ -498,6 +517,7 @@ def serve():
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     except OSError:
         return False  # يعمل بالفعل
+    threading.Thread(target=load_ytdlp, daemon=True).start()
     schedule()
     threading.Thread(target=tick, daemon=True).start()
     threading.Thread(target=auto_update, daemon=True).start()

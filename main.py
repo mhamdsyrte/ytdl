@@ -60,6 +60,11 @@ else:
 
     Act = autoclass("org.kivy.android.PythonActivity").mActivity
     WV = None
+    LAST = [0]
+    SPL = ("<body style='margin:0;background:#0b0d12;display:grid;place-items:center;height:100vh'><i style='width:44px;height:44px;"
+           "border:5px solid #2a3042;border-top-color:#ff4d5e;border-radius:50%;animation:r 1s linear infinite'></i>"
+           "<style>@keyframes r{to{transform:rotate(360deg)}}</style>")
+    SPL_T = "<body style='margin:0;background:transparent'>"  # عند المشاركة: شفاف ليظهر التطبيق الآخر خلفه
     ERR = ""
 
     class CB(PythonJavaClass):
@@ -71,6 +76,25 @@ else:
             if str(v) != "true":
                 Act.moveTaskToBack(True)  # زر الرجوع: يخفي التطبيق والتحميل يستمر
     _cb = CB()
+
+    class KL(PythonJavaClass):
+        __javainterfaces__ = ["android/view/View$OnKeyListener"]
+        __javacontext__ = "app"
+
+        @java_method("(Landroid/view/View;ILandroid/view/KeyEvent;)Z")
+        def onKey(self, v, code, ev):
+            if code == 4:
+                if ev.getAction() == 1:
+                    js_back()
+                return True
+            return False
+    _kl = KL()
+
+    def hide_sdl():  # تجريبي: إخفاء سطح Kivy الأسود كي تظهر النافذة فوق التطبيق الآخر
+        try:
+            autoclass("org.libsdl.app.SDLActivity").mSurface.setVisibility(8)
+        except Exception as e:
+            print(e)
 
     def storage_access():  # أندرويد 11+: صلاحية الكتابة في مجلد Download
         try:
@@ -104,7 +128,7 @@ else:
         return None
 
     @run_on_ui_thread
-    def make_webview(url):
+    def make_webview(share):
         global WV, ERR
         try:
             W, LP = autoclass("android.webkit.WebView"), autoclass("android.view.ViewGroup$LayoutParams")
@@ -112,21 +136,31 @@ else:
             s = wv.getSettings()
             s.setJavaScriptEnabled(True)
             s.setDomStorageEnabled(True)
-            try:
-                wv.setBackgroundColor(autoclass("android.graphics.Color").parseColor("#0B0D12"))
-            except Exception:
-                pass
+            wv.setBackgroundColor(0)
             wv.setWebViewClient(autoclass("android.webkit.WebViewClient")())
             wv.setWebChromeClient(autoclass("android.webkit.WebChromeClient")())
+            wv.setFocusableInTouchMode(True)
+            wv.setOnKeyListener(_kl)
             Act.addContentView(wv, LP(LP.MATCH_PARENT, LP.MATCH_PARENT))
             WV = wv
-            wv.loadUrl(url)
+            wv.requestFocus()
+            wv.loadDataWithBaseURL(None, SPL_T if share else SPL, "text/html", "utf-8", None)
+            if share:
+                hide_sdl()
         except Exception:
             import traceback
             ERR = traceback.format_exc()
 
     @run_on_ui_thread
+    def go(url):
+        if WV is not None:
+            WV.loadUrl(url)
+
+    @run_on_ui_thread
     def js_back():
+        if time.time() - LAST[0] < .4:
+            return
+        LAST[0] = time.time()
         WV.evaluateJavascript("window.onBack?window.onBack():false", _cb)
 
     @run_on_ui_thread
@@ -137,6 +171,7 @@ else:
     def open_shared(intent):
         u = shared_url(intent)
         if u and WV is not None:
+            hide_sdl()
             WV.loadUrl(u)
 
     def uri_path(u):  # content://...tree/primary:Download/X -> مسار حقيقي
@@ -182,14 +217,17 @@ else:
         def boot(self):
             if not is_up():
                 start_service()
-            if not wait_up(20):  # احتياط: تشغيل السيرفر داخل التطبيق
+            su = shared_url(Act.getIntent())
+            make_webview(bool(su))  # واجهة فورية بدل الشاشة السوداء
+            if not wait_up(25):  # احتياط: تشغيل السيرفر داخل التطبيق
                 import core
                 threading.Thread(target=core.serve, daemon=True).start()
                 wait_up(10)
-            make_webview(shared_url(Act.getIntent()) or URL)
-            time.sleep(4)
-            if WV is None:  # فشل إنشاء الواجهة: اعرض السبب بدل الشاشة السوداء
+            if WV is None:
+                time.sleep(2)
+            if WV is None:
                 Clock.schedule_once(lambda dt: setattr(self.lb, "text", ERR or "WebView failed"))
+            go(su or URL)
             bridge()
 
         def on_start(self):
