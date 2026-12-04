@@ -15,6 +15,7 @@ services = downloader:service.py:foreground
 android.permissions = INTERNET,FOREGROUND_SERVICE,POST_NOTIFICATIONS,WAKE_LOCK,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,MANAGE_EXTERNAL_STORAGE
 android.manifest.intent_filters = intent_filters.xml
 android.api = 33
+android.build_tools = 34.0.0
 android.minapi = 24
 android.archs = arm64-v8a
 android.accept_sdk_license = True
