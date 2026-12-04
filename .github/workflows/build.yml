@@ -20,10 +20,13 @@ jobs:
           path: ~/.buildozer
           key: bz-${{ hashFiles('buildozer.spec') }}
       - name: Restore debug signing key
-        if: ${{ secrets.DEBUG_KEYSTORE_B64 != '' }}
+        env:
+          KS_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
-          mkdir -p ~/.android
-          echo "${{ secrets.DEBUG_KEYSTORE_B64 }}" | base64 -d > ~/.android/debug.keystore
+          if [ -n "$KS_B64" ]; then
+            mkdir -p ~/.android
+            echo "$KS_B64" | base64 -d > ~/.android/debug.keystore
+          fi
       - name: Install dependencies
         run: |
           sudo apt-get update
