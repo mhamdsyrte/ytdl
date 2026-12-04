@@ -99,7 +99,7 @@ const S={queued:'بالانتظار',downloading:'يحمّل',processing:'معا
 const er=e=>/not available/.test(e)?'هذه الدقة غير متاحة لهذا الفيديو، جرّب دقة أخرى':/ffmpeg/i.test(e)?'يحتاج ffmpeg':e.split(' @ ')[0].slice(0,120);
 const mq=u=>u?u.replace('hqdefault','mqdefault'):'';
 let pgk='',JB=[],HH=[];
-const PG=[{k:'st',i:'📁',t:'التخزين',r:[{k:'dir',t:'مجلد الحفظ',x:'f'},{k:'subdir',t:'تنظيم الملفات',x:'c',o:[['none','بدون تنظيم'],['type','مجلد للفيديو وآخر للصوت'],['uploader','مجلد لكل قناة']]},{k:'minfree',t:'أقل مساحة حرة',x:'s',v:[0,256,512,1024,2048,5120,10240],f:v=>v?mb(v*1048576):'بلا حد'},{k:'clean',t:'حذف الملفات المؤقتة',x:'b'}]},
+const PG=[{k:'st',i:'📁',t:'التخزين',r:[{k:'dir',t:'مجلد الحفظ',x:'f'},{k:'subdir',t:'تنظيم الملفات',x:'c',o:[['none','بدون تنظيم'],['type','مجلد للفيديو وآخر للصوت'],['uploader','مجلد لكل قناة']]},{k:'minfree',t:'أقل مساحة حرة',x:'s',v:[0,256,512,1024,2048,5120,10240],f:v=>v?mb(v*1048576):'بلا حد'},{k:'clean',t:'حذف الملفات المؤقتة',x:'b'},{k:'storage',t:'صلاحية كل الملفات',x:'b'}]},
 {k:'dl',i:'⬇️',t:'التحميل',r:[{k:'mode',t:'النوع الافتراضي',x:'c',o:[['v','فيديو + صوت'],['a','صوت فقط']]},{k:'h',t:'الجودة الافتراضية',x:'c',o:[['0','الأعلى المتاحة'],['1080','1080p'],['720','720p'],['480','480p'],['360','360p']]},{k:'container',t:'صيغة الفيديو',x:'c',o:[['mkv','MKV'],['mp4','MP4']]},{k:'parallel',t:'تحميلات متزامنة',x:'s',v:[1,2,3,4,5],f:v=>v},{k:'after',t:'بعد البدء من المشاركة',x:'c',o:[['hide','العودة للتطبيق السابق'],['stay','البقاء في التطبيق']]}]},
 {k:'nw',i:'📶',t:'الشبكة',r:[{k:'wifi',t:'Wi-Fi فقط',x:'t'},{k:'limit',t:'حد السرعة',x:'s',v:[0,256,512,1024,2048,4096,8192,16384],f:v=>v?mb(v*1024)+'/ث':'بلا حد'},{k:'frag',t:'اتصالات متوازية',x:'s',v:[1,2,4,6,8,12,16],f:v=>v},{k:'retries',t:'إعادة المحاولة',x:'s',v:[0,3,5,10,15,20,30],f:v=>v},{k:'timeout',t:'مهلة الاتصال',x:'s',v:[10,15,20,30,45,60,90,120],f:v=>v+' ث'}]},
 {k:'up',i:'🔄',t:'التحديث',r:[{k:'autoupd',t:'فحص تحديث yt-dlp',x:'c',o:[['off','متوقف'],['launch','عند كل تشغيل'],['daily','يومياً'],['weekly','أسبوعياً']]},{k:'ver',t:'الإصدار الحالي',x:'i'},{k:'chk',t:'تحقق الآن',x:'b'}]}];
@@ -149,14 +149,14 @@ c.querySelector('small').textContent=(j.mode=='a'?'🎧 صوت':'🎬 '+(j.q&&j.
 if(c.dataset.s!=j.status){c.dataset.s=j.status;const run=['queued','downloading','processing'].includes(j.status);
 c.querySelector('.ac').innerHTML=run?bt('⏸ إيقاف','cancel',j.id):(j.status=='done'?'':bt('▶ استئناف','resume',j.id))+bt('🗑 حذف','remove',j.id)+(j.status=='done'?bt('🗑 مع الملف','remove',j.id,1):'')}})}
 async function poll(){clearTimeout(T);try{const r=await(await fetch('/api/jobs')).json();render(r.jobs);T=setTimeout(poll,r.jobs.some(j=>['queued','downloading','processing'].includes(j.status))?1000:4000)}catch(e){T=setTimeout(poll,4000)}}
-const vt=r=>{const v=ST[r.k];if(r.x=='c'){const o=r.o.find(a=>String(a[0])==String(v));return o?o[1]:''}if(r.x=='s')return r.f(+v);if(r.x=='f')return ST.dir||'';if(r.x=='i')return 'yt-dlp '+(ST.ver||'')+' · ffmpeg '+(ST.ff?'✓':'✗');return ''};
+const vt=r=>{const v=ST[r.k];if(r.x=='c'){const o=r.o.find(a=>String(a[0])==String(v));return o?o[1]:''}if(r.x=='s')return r.f(+v);if(r.x=='f')return ST.dir||'';if(r.k=='storage')return 'لحفظ أسرع ومباشر في مجلد التنزيلات';if(r.x=='i')return 'yt-dlp '+(ST.ver||'')+' · ffmpeg '+(ST.ff?'✓':'✗');return ''};
 function drawSet(){if(!pgk){$('hub').style.display='block';$('sub').style.display='none';
 $('hub').innerHTML='<h1><i>⚙️</i>الإعدادات</h1>'+PG.map(p=>`<div class=hr onclick="op('${p.k}')"><i>${p.i}</i><div><b>${p.t}</b><small>${p.r.filter(r=>'cst'.includes(r.x)).map(r=>r.t).slice(0,3).join(' · ')}</small></div><span>‹</span></div>`).join('');return}
 const p=PG.find(a=>a.k==pgk);$('hub').style.display='none';$('sub').style.display='block';
 $('sub').innerHTML=`<div style="display:flex;align-items:center;margin-bottom:6px"><span class=bk onclick=bkp()>→</span><h1 style=margin:0><i>${p.i}</i>${p.t}</h1></div><div class=cd>`+p.r.map(r=>{
 if(r.x=='s'){const ix=r.v.findIndex(a=>a>=+ST[r.k]),i=ix<0?r.v.length-1:ix;return `<div class=rg><div class=rl><b>${r.t}</b><span id="s_${r.k}">${r.f(r.v[i])}</span></div><input type=range min=0 max=${r.v.length-1} value=${i} oninput="slv('${r.k}',this.value)" onchange="slc('${r.k}',this.value)"></div>`}
 if(r.x=='t')return `<div class=sr onclick="sv('${r.k}',!ST['${r.k}'])"><b>${r.t}</b><div class="swt${ST[r.k]?' on':''}"></div></div>`;
-const a=r.x=='c'?`sheet('${r.k}')`:r.k=='dir'?`api('/api/pick')`:r.k=='clean'?'cl()':r.k=='chk'?'upd()':'0';
+const a=r.x=='c'?`sheet('${r.k}')`:r.k=='dir'?`api('/api/pick')`:r.k=='clean'?'cl()':r.k=='chk'?'upd()':r.k=='storage'?'askStorage()':'0';
 return `<div class=sr onclick="${a}"><b>${r.t}</b><span>${esc(vt(r))}</span></div>`}).join('')+'</div>'+(p.k=='up'&&ST.up?`<small>${esc(ST.up)}</small>`:'')}
 function op(k){pgk=k;drawSet();scrollTo(0,0)}function bkp(){pgk='';drawSet()}
 function sheet(k){const r=RW(k);$('sht').innerHTML=`<h3>${r.t}</h3>`+r.o.map(([v,n])=>`<div class="op${String(ST[k])==String(v)?' on':''}" onclick='sv("${k}",${JSON.stringify(v)});shut()'><u></u>${esc(n)}</div>`).join('');$('sht').style.display=$('bd2').style.display='block'}
@@ -166,6 +166,7 @@ function slc(k,i){sv(k,RW(k).v[i])}
 async function sv(k,v){ST[k]=v;drawSet();try{await api('/api/settings',{[k]:v})}catch(e){toast(e)}}
 async function loadSet(){try{ST=await(await fetch('/api/settings')).json();drawSet();home()}catch(e){}}
 async function cl(){try{const r=await api('/api/clean');toast('حُذف '+r.n+' ملف مؤقت')}catch(e){toast(e)}}
+function askStorage(){$('sht').innerHTML=`<h3>صلاحية الوصول لكل الملفات</h3><p style="color:var(--mu);line-height:1.6">يحتاجها التطبيق فقط ليحفظ ما تحمّله مباشرة في مجلد التنزيلات على جهازك، ولا يصل لأي شيء آخر غيره. يمكنك رفضها والاستمرار بدونها.</p><div class=cs style="margin-top:12px"><button class=bt onclick="api('/api/storage');shut()">متابعة</button><button class="bt g" onclick=shut()>لاحقاً</button></div>`;$('sht').style.display=$('bd2').style.display='block'}
 async function upd(){await api('/api/update');toast('جاري فحص التحديث...');setTimeout(loadSet,4000);setTimeout(loadSet,12000)}
 function home(js){if(js)JB=js;const a=JB.filter(j=>['queued','downloading','processing'].includes(j.status)).length,d=JB.filter(j=>j.status=='done').length;
 $('st3').innerHTML=`<div><b>${a}</b><small>جارية</small></div><div><b>${d}</b><small>مكتملة</small></div><div><b>${ST.free?mb(ST.free):'—'}</b><small>مساحة حرة</small></div>`;

@@ -203,6 +203,8 @@ else:
                 pick_folder()
             elif f.get("hide"):
                 hide()
+            elif f.get("storage"):
+                storage_access()
 
     class YT(App):
         def build(self):
@@ -230,11 +232,10 @@ else:
             go(su or URL)
             bridge()
 
-        def on_start(self):
+        def on_start(self):  # أذونات أندرويد العادية فقط عند الفتح؛ صلاحية كل الملفات تُطلب لاحقاً وبطلب صريح من المستخدم فقط
             request_permissions(["android.permission.WRITE_EXTERNAL_STORAGE",
                                  "android.permission.READ_EXTERNAL_STORAGE",
                                  "android.permission.POST_NOTIFICATIONS"])
-            storage_access()
 
         def on_pause(self):
             return True

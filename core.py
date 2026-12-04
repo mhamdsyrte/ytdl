@@ -364,15 +364,18 @@ def dl(j):
         if j["cancel"]:
             j["status"] = "paused"
         else:
-            tb = traceback.format_exc().strip().splitlines()
-            m = str(e)
+            try:
+                open(os.path.join(DATA, "last_error.log"), "w", encoding="utf-8").write(traceback.format_exc())
+            except Exception:
+                pass
+            m = str(e).strip() or type(e).__name__
             for k2, v2 in FRIENDLY:
                 if k2 in m:
                     m = v2
                     break
             else:
-                m = (m[-120:] + " @ " + " ".join(x.strip() for x in tb[-3:-1]))[-260:]
-            j.update(status="error", error=m)
+                m = "تعذّر التحميل: " + m[:140] if len(m) < 300 else "تعذّر التحميل لسبب غير متوقع"
+            j.update(status="error", error=m[:200])
 
 
 def rm(j, files):
@@ -483,7 +486,7 @@ def clean():
     return n
 
 
-UI = {"hide": False, "pick": False}  # جسر بين الصفحة والتطبيق (إخفاء / اختيار مجلد)
+UI = {"hide": False, "pick": False, "storage": False}  # جسر بين الصفحة والتطبيق
 
 
 class H(BaseHTTPRequestHandler):
@@ -511,7 +514,7 @@ class H(BaseHTTPRequestHandler):
             self.out(200, json.dumps({"jobs": sorted(js, key=lambda x: -x.get("t", 0))}))
         elif self.path == "/api/ui":
             f = dict(UI)
-            UI.update(hide=False, pick=False)
+            UI.update(hide=False, pick=False, storage=False)
             self.out(200, json.dumps(f))
         elif self.path == "/api/settings":
             d = outdir()
@@ -565,7 +568,7 @@ class H(BaseHTTPRequestHandler):
                 SET.update({k: v for k, v in d.items() if k in DEF and k != "last_check"})
                 jsave(SF, SET)
                 schedule()
-            elif p in ("/api/hide", "/api/pick"):
+            elif p in ("/api/hide", "/api/pick", "/api/storage"):
                 UI[p[5:]] = True
             elif p == "/api/clean":
                 res = {"n": clean()}
