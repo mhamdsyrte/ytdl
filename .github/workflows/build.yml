@@ -5,7 +5,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,12 +15,33 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.buildozer
+          key: bz-${{ hashFiles('buildozer.spec') }}
+      - name: Restore debug signing key
+        if: ${{ secrets.DEBUG_KEYSTORE_B64 != '' }}
+        run: |
+          mkdir -p ~/.android
+          echo "${{ secrets.DEBUG_KEYSTORE_B64 }}" | base64 -d > ~/.android/debug.keystore
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev build-essential ccache
-          pip install --upgrade pip
+          pip install -U "pip<24.1"
           pip install buildozer cython==0.29.37 setuptools
+      - name: Build APK (bootstrap SDK)
+        run: buildozer android debug || true
+      - name: Pin a stable build-tools version
+        run: |
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$SDK/tools/bin/sdkmanager"
+          if [ -x "$SM" ]; then
+            yes | "$SM" --sdk_root="$SDK" "build-tools;34.0.0" "platform-tools" || true
+          else
+            echo "sdkmanager not found yet, skipping"
+          fi
       - name: Build APK
         run: buildozer android debug
       - uses: actions/upload-artifact@v4
