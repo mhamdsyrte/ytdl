@@ -188,20 +188,21 @@ def info(q):
     for f in fm:
         h = f.get("height")
         if h and ok(f.get("vcodec")):
-            e = hs.setdefault(h, {"h": h, "w": f.get("width") or 0, "fps": 0, "size": 0, "p": False})
+            e = hs.setdefault(h, {"h": h, "w": f.get("width") or 0, "fps": 0, "size": 0, "p": False, "m": False})
             e["fps"] = max(e["fps"], f.get("fps") or 0)
             e["size"] = max(e["size"], sz(f) + (0 if ok(f.get("acodec")) else ab))
             e["p"] = e["p"] or ok(f.get("acodec"))
+            e["m"] = e["m"] or f.get("ext") == "mp4"
     yt = "youtube" in (i.get("extractor_key") or "").lower()  # الدبلجة ليوتيوب فقط
     lg = {f["language"]: 1 for f in fm if yt and f.get("vcodec") == "none" and ok(f.get("acodec")) and f.get("language")}
-    hl = [{"h": e["h"], "size": e["size"], "p": e["p"],
+    hl = [{"h": e["h"], "size": e["size"], "p": e["p"], "m": e["m"],
            "label": "%dp%s" % (min(e["w"], e["h"]) if e["w"] else e["h"], int(e["fps"]) if e["fps"] > 30 else "")}
           for e in sorted(hs.values(), key=lambda e: -e["h"])]
     return {"kind": "video", "url": i.get("webpage_url") or q, "title": tt(i.get("title")) or q,
             "thumb": ("https://i.ytimg.com/vi/%s/hqdefault.jpg" % i["id"]) if yt and i.get("id") else i.get("thumbnail"),
             "dur": int(i.get("duration") or 0), "by": tt(i.get("uploader")), "yt": yt, "ab": ab, "heights": hl,
             "langs": [{"code": k} for k in sorted(lg)], "subs": sorted((i.get("subtitles") or {}).keys()),
-            "auto": len(i.get("automatic_captions") or {}), "ff": FF}
+            "auto": len(i.get("automatic_captions") or {}), "ff": FF, "mux": ANDROID and not FF}
 
 
 class Cancel(Exception):
@@ -228,6 +229,45 @@ def run(j):
         j["_run"] = False
         save()
         schedule()
+
+
+def mux(v, a, out):  # دمج فيديو MP4 (H.264) مع صوت M4A (AAC) بأدوات أندرويد نفسها بدون ffmpeg
+    from jnius import autoclass
+    ME, MM = autoclass("android.media.MediaExtractor"), autoclass("android.media.MediaMuxer")
+    BI, BB = autoclass("android.media.MediaCodec$BufferInfo"), autoclass("java.nio.ByteBuffer")
+    m = MM(out, 0)  # 0 = MPEG_4
+    ex = []
+    for p, kind in ((v, "video/"), (a, "audio/")):
+        e = ME()
+        e.setDataSource(p)
+        for t in range(e.getTrackCount()):
+            f = e.getTrackFormat(t)
+            if str(f.getString("mime")).startswith(kind):
+                e.selectTrack(t)
+                ex.append((e, m.addTrack(f)))
+                break
+        else:
+            raise Exception("لا يوجد مسار " + kind)
+    m.start()
+    buf, info = BB.allocate(4 << 20), BI()
+    for e, t in ex:
+        while True:
+            n = e.readSampleData(buf, 0)
+            if n < 0:
+                break
+            info.set(0, n, e.getSampleTime(), e.getSampleFlags())
+            m.writeSampleData(t, buf, info)
+            e.advance()
+        e.release()
+    m.stop()
+    m.release()
+
+
+FRIENDLY = [("Requested format is not available", "لا يوجد ملف جاهز (فيديو+صوت) لهذا الفيديو بدون ffmpeg. جرّب «صوت فقط» أو «ملفان منفصلان»"),
+            ("Sign in to confirm", "يوتيوب يطلب تسجيل الدخول لهذا الفيديو"),
+            ("Private video", "هذا الفيديو خاص"), ("Video unavailable", "الفيديو غير متاح"),
+            ("HTTP Error 403", "رُفض الطلب (403) - حدّث yt-dlp من الإعدادات"),
+            ("Unable to download", "تعذّر الاتصال بالموقع - تحقق من الشبكة")]
 
 
 def dl(j):
@@ -257,6 +297,7 @@ def dl(j):
             j.update(status="downloading", pct=round(min(p, 99.5), 1), speed=d.get("speed") or 0, eta=d.get("eta") or 0)
         elif d["status"] == "finished":
             st["fin"].append(d.get("total_bytes") or d.get("downloaded_bytes") or 0)
+            st.setdefault("fl", []).append(d.get("filename"))
 
     def pph(d):
         j["status"] = "processing"
@@ -268,6 +309,7 @@ def dl(j):
     lang = r.get("lang")
     a = "ba[language=%s]" % lang if lang else "ba"
     pps = []
+    use_mux = ANDROID and not FF and r.get("mode") != "a" and not r.get("sep")
     if r.get("mode") == "a":
         if r.get("kind") == "mp3" and FF:
             o["format"] = a + "/ba/b"
@@ -277,6 +319,8 @@ def dl(j):
     elif FF:
         o["format"] = "bv*%s+%s/bv*%s+ba/b%s/b" % (hf, a, hf, hf)
         o["merge_output_format"] = SET["container"]
+    elif use_mux:  # أندرويد بدون ffmpeg: فيديو MP4 + صوت M4A ثم دمج بأدوات النظام
+        o["format"] = "bv*[ext=mp4]%s+ba[ext=m4a]/b%s/b" % (hf, hf)
     else:
         o["format"] = "b%s/b" % hf  # بدون ffmpeg: ملف جاهز فيديو+صوت
     subs = r.get("subs") or []
@@ -292,15 +336,43 @@ def dl(j):
     try:
         if SET["minfree"] and shutil.disk_usage(outdir()).free < int(SET["minfree"]) * 1048576:
             raise Exception("المساحة الحرة أقل من الحد المحدد في الإعدادات")
-        with ytd().YoutubeDL(o) as y:
-            y.download([r["url"]])
+        passes = [("", o["format"])]
+        if r.get("sep") and r.get("mode") != "a" and not FF:  # بدون ffmpeg: ملف للفيديو وملف للصوت
+            passes = [(" [فيديو]", "bv*%s/bv" % hf), (" [صوت]", "%s/ba" % a)]
+        for k, (suf, fm) in enumerate(passes):
+            oo = dict(o, format=fm, outtmpl=o["outtmpl"].replace(".%(ext)s", suf + ".%(ext)s"))
+            if k:
+                st["fin"] = []
+            with ytd().YoutubeDL(oo) as y:
+                y.download([r["url"]])
+        fl = [x for x in st.get("fl", []) if x and os.path.isfile(x)]
+        if use_mux and len(fl) == 2:
+            j["status"] = "processing"
+            v, a2 = fl
+            if v.lower().endswith(".m4a"):
+                v, a2 = a2, v
+            out = re.sub(r"\.f[\w-]+\.\w+$", "", v) + ".mp4"
+            mux(v, a2, out)
+            for x in (v, a2):
+                try:
+                    os.remove(x)
+                except Exception:
+                    pass
+            files = [out]
         j.update(status="done", pct=100, speed=0, eta=0, files=files)
     except Exception as e:
         if j["cancel"]:
             j["status"] = "paused"
         else:
             tb = traceback.format_exc().strip().splitlines()
-            j.update(status="error", error=(str(e)[-120:] + " @ " + " ".join(x.strip() for x in tb[-3:-1]))[-260:])
+            m = str(e)
+            for k2, v2 in FRIENDLY:
+                if k2 in m:
+                    m = v2
+                    break
+            else:
+                m = (m[-120:] + " @ " + " ".join(x.strip() for x in tb[-3:-1]))[-260:]
+            j.update(status="error", error=m)
 
 
 def rm(j, files):
@@ -463,7 +535,7 @@ class H(BaseHTTPRequestHandler):
                 for it in d["items"]:
                     i = uuid.uuid4().hex[:8]
                     JOBS[i] = {"id": i, "title": tt(it.get("title")) or it["url"], "thumb": it.get("thumb") or "",
-                               "mode": d["opts"].get("mode", "v"), "q": d["opts"].get("h", ""), "status": "queued", "pct": 0,
+                               "mode": d["opts"].get("mode", "v"), "q": d["opts"].get("lab") or d["opts"].get("h", ""), "status": "queued", "pct": 0,
                                "speed": 0, "eta": 0, "error": "", "cancel": False, "t": time.time(),
                                "req": {**d["opts"], "url": it["url"]}}
                 save()
